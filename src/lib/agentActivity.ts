@@ -20,7 +20,7 @@ const LABELS:Record<string,string>={
  set_transition:'Réglage d’une transition',add_effect:'Ajout d’un effet visuel',
  remove_effect:'Retrait d’un effet',add_audio_track:'Ajout d’une piste sonore',
  update_audio_track:'Ajustement du son',remove_audio_track:'Retrait d’une piste sonore',
- set_procedural_music:'Réglage de la musique procédurale',set_scene_music:'Ambiance sonore de la scène',
+ set_procedural_music:'Création de la musique',set_scene_music:'Ambiance sonore de la scène',
  update_subtitles:'Préparation des sous-titres',search_media:'Recherche de médias',
  add_found_media:'Enregistrement d’un média',list_media:'Consultation de la médiathèque',
  register_uploaded_media:'Enregistrement du média importé',attach_media:'Placement d’un média',
@@ -37,17 +37,17 @@ function record(value:unknown):Record<string,unknown>{
 function short(value:unknown):string|undefined{
  if(typeof value!=='string')return undefined;
  // Only user-facing descriptive fields, bounded and stripped of control chars.
- const s=value.replace(/[\u0000-\u001f\u007f]/g,' ').trim();
+ const s=withoutDiagnostics(value.replace(/[\u0000-\u001f\u007f]/g,' '));
  if(!s)return undefined;
  return s.length>140?s.slice(0,137)+'…':s;
 }
 function getDetail(name:string,args:Record<string,unknown>):string|undefined{
  switch(name){
   case 'create_project':case 'add_scene':case 'update_scene':case 'set_project_info':return short(args.title);
-  case 'search_media':return short(args.query);
-  case 'inspect_video_clips':return short(args.visual_intent);
+  case 'search_media':return undefined;
+  case 'inspect_video_clips':return undefined;
   case 'set_format':return short(args.aspect);
-  case 'set_render_params':return typeof args.targetDurationSec==='number'?`Durée visée : ${args.targetDurationSec} s`:short(args.resolution);
+  case 'set_render_params':return typeof args.targetDurationSec==='number'?`Durée visée : ${args.targetDurationSec} s`:undefined;
   case 'update_subtitles':return Array.isArray(args.cues)?`${args.cues.length} segments proposés`:undefined;
   default:return undefined;
  }
@@ -82,4 +82,36 @@ export function buildActivityTurns(rows:ActivityRow[]):ActivityTurn[]{
   }
  }
  return turns;
+}
+
+// UI boundary: only reviewed messages can represent errors. Never pass arbitrary
+// server text, stack traces or provider responses through to a creator.
+const PUBLIC_ERRORS=new Set([
+ 'Fichier non pris en charge (50 Mo maximum).',
+ 'Aucun aperçu disponible pour ce média.',
+ 'Le rendu n’a pas pu être confirmé.',
+ 'La requête n’a pas pu être confirmée. Recharge la conversation avant de la renvoyer.',
+ 'La commande n’a pas pu être confirmée.',
+ 'La commande n’a pas été confirmée.',
+ 'Projet non créé.',
+]);
+export function publicError(error:unknown,fallback='Impossible de terminer cette action. Vérifiez votre connexion puis réessayez.'):string{
+ const message=error instanceof Error?error.message:'';
+ return PUBLIC_ERRORS.has(message)?message:fallback;
+}
+export const productionIssue='La production a été interrompue. Votre montage est conservé. Ouvrez le projet pour vérifier son état avant de relancer.';
+const diagnosticLine=/^\s*(?:[-*#]+\s*)?(?:\*\*)?(?:traceback|stack trace|debug(?: info)?|diagnostic(?: technique)?|logs? (?:du serveur|internes?)|erreur (?:API|HTTP|SQL|interne|technique)|(?:error|error_code|error_detail|reason_detail|tool_calls?|tool_call_id|request_id|job_id|mission_id|render_job_id|project_id|conversation_id|provider|model_id|model_name|api_key|access_token|refresh_token|service_role|storage_path|endpoint|fallback provider|quota API|modèle utilisé|fournisseur IA|clé API|tentative interne|prompt système)\s*[:=]|(?:HTTP|status code)\s*[45]\d\d\b|at\s+\S+\s*\(|(?:[A-Za-z]+Error|Exception):)/i;
+const embeddedPrivate=/(?:https?:\/\/[^\s<>]*(?:\.supabase\.co\/(?:functions|rest|storage|auth)\/|[?&](?:token|signature|api_key|access_token)=)[^\s<>]*|\b(?:sk-(?:or-v1-)?[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{30,}|sb_secret_[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b)/gi;
+function withoutDiagnostics(value:string):string{
+ // A fenced block containing runtime metadata is not creative content.
+ return value.replace(/\x60{3}[\s\S]*?\x60{3}/g,block=>block.split(/\r?\n/).some(line=>diagnosticLine.test(line)||/["'](?:tool_calls?|error_code|access_token|api_key|service_role|request_id|job_id|storage_path)["']\s*:/.test(line))?'':block)
+ .split(/\r?\n/).filter(line=>!diagnosticLine.test(line)&&!/(?:\b(?:RESOURCE_EXHAUSTED|UNAUTHENTICATED|ECONNRESET|PGRST\d{3}|SQLSTATE|API_KEY_INVALID|RATE_LIMIT_EXCEEDED)\b|["'](?:tool_calls?|error_code|access_token|api_key|service_role|request_id|job_id|storage_path)["']\s*:)/i.test(line))
+ .map(line=>line.replace(embeddedPrivate,'[information masquée]')).join('\n').trim();
+}
+export function publicCreativeText(value:unknown,fallback='Information en cours de préparation.'):string{
+ if(typeof value!=='string'||!value.trim())return fallback;
+ return withoutDiagnostics(value)||fallback;
+}
+export function publicAssistantText(value:unknown):string{
+ return publicCreativeText(value,'Cette réponse n’est pas disponible. Ouvrez le projet pour vérifier son avancement.');
 }
