@@ -4,7 +4,7 @@
     "slug": "galingtosh",
     "version": "1.0.8",
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "icon": "./assets/icon.png",
     "android": {
@@ -14,7 +14,7 @@
       "icon": "./assets/icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#030106"
+        "backgroundColor": "#FFFFFF"
       }
     },
     "extra": {},
