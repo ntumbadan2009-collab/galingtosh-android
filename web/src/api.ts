@@ -1,3 +1,4 @@
+import {publicCreativeText} from './agentActivity';
 import {createClient} from '@supabase/supabase-js';
 export const endpoint=import.meta.env.VITE_SUPABASE_URL||'https://lmlwekcytivszlszmfvy.supabase.co';
 const key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY||'sb_publishable_kmotb1BBdQ20kWuB-ryirQ_9Rqcq88U';
@@ -13,7 +14,7 @@ export type Task={id:string;mission_id:string;step_no:number;kind:string;status:
 export type Film={version:number;data:{info?:{title?:string;synopsis?:string};scenes?:Array<{id:string;title?:string;durationSec?:number;order?:number;narrativeGoal?:string;shots?:Array<{id:string;mediaRef?:string;inSec?:number;outSec?:number}>;narration?:{text?:string}}>;}};
 async function checked<T>(query:PromiseLike<{data:T|null;error:unknown}>):Promise<T>{const result=await query;if(result.error)throw result.error;return result.data as T;}
 export const listProjects=()=>checked(db.from('projects').select('id,title,type,created_at,updated_at').order('updated_at',{ascending:false}).limit(100));
-export const listRenders=()=>checked(db.from('render_jobs').select('id,project_id,film_version,status,progress,output_path,error,warnings,attempts,updated_at,created_at').order('created_at',{ascending:false}).limit(80));
+export const listRenders=()=>checked(db.from('render_jobs').select('id,project_id,film_version,status,progress,output_path,updated_at,created_at').order('created_at',{ascending:false}).limit(80));
 /** Mirrors App.tsx:loadAssets on Android; never replace real previews with invented images. */
 export async function listAssets():Promise<Asset[]>{
  const rows=(await checked(db.from('media_assets').select('id,project_id,kind,source,storage_path,license,provenance,analysis').order('created_at',{ascending:false}).limit(80))) as Asset[];
@@ -30,19 +31,19 @@ export const listConversations=(projectId:string)=>checked(db.from('conversation
 export const listMessages=(id:string)=>checked(db.from('messages').select('id,role,content,created_at,metadata').eq('conversation_id',id).in('role',['user','assistant']).order('created_at',{ascending:false}).limit(140));
 // The journal is built from persisted tool metadata (same as Android), not fake activity.
 export const listActivityRows=(id:string)=>checked(db.from('messages').select('id,role,created_at,metadata').eq('conversation_id',id).in('role',['user','assistant','tool']).order('created_at',{ascending:false}).limit(500));
-export const listMissionTasks=(missionId:string)=>checked(db.from('production_tasks').select('id,mission_id,step_no,kind,status,started_at,error_detail:result->>error,reason_detail:result->>reason').eq('mission_id',missionId).order('step_no',{ascending:false}).limit(40));
-export async function latestMission(projectId:string):Promise<Mission|null>{return (await checked(db.from('production_missions').select('id,project_id,conversation_id,status,plan,target_seconds,step_count,render_job_id,requested_action,error_code').eq('project_id',projectId).order('created_at',{ascending:false}).limit(1).maybeSingle())) as Mission|null;}
+export const listMissionTasks=(missionId:string)=>checked(db.from('production_tasks').select('id,mission_id,step_no,kind,status,started_at').eq('mission_id',missionId).order('step_no',{ascending:false}).limit(40));
+export async function latestMission(projectId:string):Promise<Mission|null>{return (await checked(db.from('production_missions').select('id,project_id,conversation_id,status,plan,target_seconds,step_count,render_job_id,requested_action').eq('project_id',projectId).order('created_at',{ascending:false}).limit(1).maybeSingle())) as Mission|null;}
 export async function latestFilm(projectId:string){return checked(db.from('films').select('version,data').eq('project_id',projectId).order('version',{ascending:false}).limit(1).maybeSingle());}
 export async function createProject(title:string,description:string){const value=await checked(db.rpc('create_studio_project',{p_title:title,p_synopsis:description}));const p=Array.isArray(value)?value[0]:value;if(!p?.id)throw Error('Projet non créé.');return p as Project;}
 export async function sendChat(message:string,projectId:string|null,conversationId:string|null,attachments:string[]=[]){
  const {data,error}=await db.functions.invoke('chat-agent',{body:{message,project_id:projectId||undefined,conversation_id:conversationId||undefined,attachments}});
  if(error)throw Error('La requête n’a pas pu être confirmée. Recharge la conversation avant de la renvoyer.');
- if(!data||typeof data.reply!=='string')throw Error('Réponse de l’agent invalide.');
+ if(!data||typeof data.reply!=='string')throw Error('La réponse n’a pas pu être confirmée.');
  return data as {reply:string;project_id?:string;conversation_id?:string;render_job_id?:string};
 }
 export async function missionCommand(id:string,command:'approve'|'pause'|'resume'|'cancel'){
  const {data,error}=await db.functions.invoke('chat-agent',{body:{action:command==='approve'?'approve_production':'control_production',mission_id:id,command}});
- if(error||!data?.ok)throw Error(data?.error||'Commande non confirmée.');
+ if(error||!data?.ok)throw Error('La commande n’a pas pu être confirmée.');
  return data as {ok:true;reply?:string};
 }
 export async function requestRender(projectId:string){
@@ -67,27 +68,20 @@ export async function uploadAsset(file:File,projectId:string,userId:string){
  if(error){await db.storage.from('user-uploads').remove([path]);throw error;}return data.id as string;
 }
 const taskNames:Record<string,string>={
- create_project:'Création du projet',activate_autonomous_level5:'Initialisation de la réalisation',creative_narrative:'Direction narrative',creative_visual:'Direction visuelle',creative_director:'Direction artistique',set_project_info:'Informations du film',set_editorial_profile:'Style éditorial',set_format:'Format vidéo',set_render_params:'Configuration du rendu',add_character:'Création des personnages',update_character:'Révision des personnages',
+ create_project:'Création du projet',activate_autonomous_level5:'Initialisation de la réalisation',creative_narrative:'Direction narrative',creative_visual:'Direction visuelle',creative_director:'Direction artistique',set_project_info:'Informations du film',set_editorial_profile:'Style éditorial',set_format:'Format vidéo',set_render_params:'Préparation de la vidéo',add_character:'Création des personnages',update_character:'Révision des personnages',
  add_scene:'Construction des scènes',update_scene:'Ajustement des scènes',remove_scene:'Révision des scènes',reorder_scenes:'Ordre narratif',set_scene_narration:'Écriture de la voix off',review_documentary_scene:'Vérification documentaire',measure_narration:'Mesure des voix',align_narration_durations:'Synchronisation de la narration',plan_scene_beats:'Découpage narratif',
  search_media:'Recherche de médias',list_media:'Inventaire des médias',inspect_video_clips:'Analyse des séquences',analyze_media:'Analyse visuelle',add_found_media:'Intégration de média',register_uploaded_media:'Import de média',attach_media:'Placement du média',verify_shot_media:'Contrôle de pertinence visuelle',
  add_shot:'Montage · placement des plans',add_code_shot:'Montage · illustration animée',turn_shot_into_code:'Montage · remplacement du visuel',set_motion_visual:'Montage · animation graphique',update_shot:'Montage · cadrage et minutage',remove_shot:'Montage · retrait de plan',set_transition:'Montage · raccord et transition',add_effect:'Montage · effet visuel',remove_effect:'Montage · retrait d’effet',
  set_scene_music:'Montage sonore · ambiance musicale',set_procedural_music:'Montage sonore · musique',set_editorial_accents:'Montage sonore · accents',add_audio_track:'Montage sonore · piste audio',update_audio_track:'Montage sonore · mixage',remove_audio_track:'Montage sonore · retrait de piste',verify_and_add_sound:'Montage sonore · validation d’effet',update_subtitles:'Montage · sous-titres',apply_scene_montage:'Montage · réalisation de scène',
- audit_editorial_rhythm:'Contrôle du rythme',audit_director_intelligence:'Contrôle de la réalisation',audit_production_foundations:'Contrôle des fondations',director_review_requested:'Préparation du contrôle final',director_plan_review:'Contrôle artistique avant rendu',get_film:'Lecture du montage',request_render:'Validation et mise en file du rendu'
+ audit_editorial_rhythm:'Contrôle du rythme',audit_director_intelligence:'Contrôle de la réalisation',audit_production_foundations:'Vérification de la création',director_review_requested:'Préparation du contrôle final',director_plan_review:'Contrôle artistique avant rendu',get_film:'Lecture du montage',request_render:'Préparation de la vidéo'
 };
 export function stageName(task:Task){return taskNames[task.kind]||'Opération de production';}
 export function taskDetail(task:Task):string|null{
  if(task.status!=='failed')return null;
- const error=(task.error_detail||'').toLowerCase();
- if(task.reason_detail&&task.kind==='verify_shot_media')return 'Le visuel ne correspond pas assez à la narration.';
- if(error.includes('citation')||error.includes('citer exactement'))return 'La citation ne correspond pas exactement à la narration.';
- if(error.includes('causalité'))return 'La relation de cause à effet n’est pas exprimée dans cet ordre.';
- if(error.includes('nombre d’éléments')||error.includes("nombre d'éléments"))return 'Le schéma contient un nombre d’éléments non pris en charge.';
- if(error.includes('durée')||error.includes('secondes'))return 'La durée ou le minutage doit être corrigé.';
- if(error.includes('introuvable'))return 'Le plan ou le média référencé est introuvable.';
- if(task.kind==='request_render')return 'Le rendu n’a pas été accepté. Le montage doit être vérifié avant l’encodage.';
- if(task.kind==='verify_shot_media')return 'Le contrôle visuel n’a pas abouti.';
+ if(task.kind==='verify_shot_media')return 'Un visuel doit être vérifié.';
+ if(task.kind==='request_render')return 'La vidéo n’a pas pu être finalisée.';
  return null;
 }
-export function taskStatus(task:Task){return task.status==='done'?'Confirmée':task.status==='started'?'En cours':task.status==='uncertain'?'À vérifier':task.status==='failed'&&task.kind==='verify_shot_media'&&!!task.reason_detail?'Visuel rejeté':task.status==='failed'&&!!taskDetail(task)?'À corriger':'Échec';}
-export function statusLabel(status:string){return ({draft:'Plan à valider',queued:'Mission en attente',running:'Production en cours',waiting_render:'Rendu et contrôle final',paused:'Production en pause',needs_review:'Vérification nécessaire',done:'Terminée',failed:'Échec',canceled:'Annulée'} as Record<string,string>)[status]||status;}
-export function planTitle(plan:string){return plan.split(/\r?\n/).find(l=>/^titre(?: provisoire)?\s*:/i.test(l.trim()))?.replace(/^\s*titre(?: provisoire)?\s*:\s*/i,'')||plan.trim().split('\n')[0]||'Plan de création';}
+export function taskStatus(task:Task){return task.status==='done'?'Terminée':task.status==='started'?'En cours':task.status==='uncertain'?'À vérifier':task.status==='failed'?'Interrompue':'En attente';}
+export function statusLabel(status:string){return ({draft:'Plan à valider',queued:'Création en attente',running:'Production en cours',waiting_render:'Rendu et contrôle final',paused:'Production en pause',needs_review:'Vérification nécessaire',done:'Terminée',failed:'Échec',canceled:'Annulée'} as Record<string,string>)[status]||'État indisponible';}
+export function planTitle(plan:string){return publicCreativeText(plan).split(/\r?\n/).find(l=>/^titre(?: provisoire)?\s*:/i.test(l.trim()))?.replace(/^\s*titre(?: provisoire)?\s*:\s*/i,'')||publicCreativeText(plan).trim().split('\n')[0]||'Plan de création';}
