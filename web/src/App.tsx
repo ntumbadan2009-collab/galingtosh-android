@@ -8,7 +8,7 @@ import {db,listProjects,listRenders,listAssets,listConversations,listMessages,li
 type Attachment={id:string;name:string};
 type Dialog='create'|'plan'|'scenes'|'settings'|null;
 type SessionUser={id:string;email?:string};
-function FilmstripLogo(){return <img className="galingtosh-brand-image" src="/galingtosh-icon.webp" alt="" aria-hidden="true"/>}
+function FilmstripLogo(){return <img className="galingtosh-brand-image" src="/galingtosh-icon.jpg" alt="" aria-hidden="true"/>}
 /** Capture one real frame from the private rendered video; do not autoplay. */
 function CompletedProjectLogo({path,title,onPlay}:{path:string;title:string;onPlay:()=>void}){
  const root=useRef<HTMLButtonElement>(null);
@@ -45,7 +45,7 @@ function CompletedProjectLogo({path,title,onPlay}:{path:string;title:string;onPl
    onLoadedMetadata={e=>{const v=e.currentTarget;target.current=Number.isFinite(v.duration)&&v.duration>0?Math.min(4,v.duration*.2):0;try{v.currentTime=target.current;capture(v);}catch{target.current=v.currentTime;capture(v);}}}
    onLoadedData={e=>capture(e.currentTarget)} onSeeked={e=>capture(e.currentTarget)} onCanPlay={e=>capture(e.currentTarget)} onError={()=>setUrl(null)}/>}
   <span className="project-completed-shade" aria-hidden="true"/>
-  <img className="project-completed-logo-image" src="/galingtosh-icon.webp?v=2" width={36} height={36} alt="" draggable={false}/>
+  <img className="project-completed-logo-image" src="/galingtosh-icon.jpg?v=3" width={36} height={36} alt="" draggable={false}/>
   <span className="project-completed-play" aria-hidden="true"><Play size={9} fill="currentColor"/></span>
  </button>;
 }
@@ -159,7 +159,7 @@ function StartupScreen({waiting,leaving}:{waiting:boolean;leaving:boolean}){
     <div className="gt-startup-halo"/>
     <div className="gt-startup-orbit gt-startup-orbit-a"/>
     <div className="gt-startup-orbit gt-startup-orbit-b"/>
-    <img src="/galingtosh-icon.webp?v=2" width={124} height={124} alt="" draggable={false}/>
+    <img src="/galingtosh-icon.jpg?v=3" width={124} height={124} alt="" draggable={false}/>
    </div>
    <div className="gt-startup-wordmark">Galingtosh</div>
    <div className="gt-startup-tagline">STUDIO AUDIOVISUEL IA</div>

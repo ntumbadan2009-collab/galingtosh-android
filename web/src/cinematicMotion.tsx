@@ -9,7 +9,7 @@ export function MotionEmblem({mode,progress}:{mode:MotionMode;progress?:number})
    <circle cx="22" cy="22" r="20" fill="none" stroke="currentColor" strokeOpacity=".18" strokeWidth="1.5"/>
    <circle className="motion-trace" cx="22" cy="22" r="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" pathLength="100" strokeDasharray={mode==='rendering'?amount+' '+(100-amount):mode==='ready'?'100 0':mode==='thinking'?'24 76':'0 100'}/>
   </svg>
-  <img src="/galingtosh-icon.webp" alt="" draggable={false}/>
+  <img src="/galingtosh-icon.jpg" alt="" draggable={false}/>
  </span>;
 }
 
@@ -91,7 +91,7 @@ export function CinematicStage(){
   <div className="motion-stage-light"/>
   <div className="motion-stage-grid"/>
   <canvas ref={canvasRef} className="motion-stage-canvas"/>
-  <div className="motion-stage-emblem"><img src="/galingtosh-icon.webp" alt="" draggable={false}/></div>
+  <div className="motion-stage-emblem"><img src="/galingtosh-icon.jpg" alt="" draggable={false}/></div>
   <div className="motion-stage-title">GALINGTOSH <span> / </span> STUDIO CRÉATIF</div>
   <div className="motion-stage-footer"><span>01 · IDÉE</span><i/><span>02 · SCÉNARIO</span><i/><span>03 · FILM</span></div>
  </div>;
