@@ -214,8 +214,8 @@ export function App(){
     (active.matches('textarea,input:not([type="checkbox"]):not([type="radio"])')||active.isContentEditable);
    const height=viewport?.height||window.innerHeight;
    if(!editing)baseline=Math.max(window.innerHeight,height);
-   const open=window.innerWidth<=900 && editing && baseline-height>120;
-   root.style.setProperty('--galingtosh-visible-height',Math.max(280,Math.round(height))+'px');
+   const open=window.innerWidth<=900 && editing && baseline-height>80;
+   root.style.setProperty('--galingtosh-visible-height',Math.max(1,Math.floor(height))+'px');
    root.style.setProperty('--galingtosh-viewport-top',Math.max(0,Math.round(viewport?.offsetTop||0))+'px');
    setKeyboardOpen(previous=>previous===open?previous:open);
   };

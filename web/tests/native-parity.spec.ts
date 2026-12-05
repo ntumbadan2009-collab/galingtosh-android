@@ -97,8 +97,26 @@ test('Studio remains intentionally empty, with Android brand mark and full-width
  const nav=await page.locator('.mobile-nav').boundingBox();
  if(!nav)throw Error('Mobile tabs not visible');
  expect(nav.y+nav.height).toBeGreaterThan(750);
+ const originalViewport=page.viewportSize();
+ if(!originalViewport)throw Error('Viewport unavailable');
  await page.locator('#composer').focus();
- await expect(page.locator('.topbar.android-header')).toBeHidden();
+ await page.setViewportSize({width:originalViewport.width,height:Math.floor(originalViewport.height*.5)});
+ await expect(page.locator('.shell')).toHaveClass(/keyboard-open/);
+ await expect(page.locator('.topbar.android-header')).toBeVisible();
  await expect(page.locator('.mobile-nav.android-tabs')).toBeHidden();
+ await expect(page.locator('#composer')).toHaveCSS('outline-style','none');
+ await expect.poll(async()=>page.locator('.composer').evaluate(el=>{const r=el.getBoundingClientRect();const v=window.visualViewport;return r.top>=0&&r.bottom<=(v?.height||window.innerHeight)+1;})).toBe(true);
+ await expect(page.locator('.send-btn')).toBeVisible();
  await page.screenshot({path:'test-results/studio-keyboard-layout.png'});
+});
+
+test('Composer and navigation recover after the keyboard closes',async({page})=>{
+ const size=page.viewportSize();if(!size)throw Error('Viewport unavailable');
+ await page.locator('#composer').focus();
+ await page.setViewportSize({width:size.width,height:Math.floor(size.height*.5)});
+ await expect(page.locator('.shell')).toHaveClass(/keyboard-open/);
+ await page.locator('#composer').blur();
+ await page.setViewportSize(size);
+ await expect(page.locator('.shell')).not.toHaveClass(/keyboard-open/);
+ await expect(page.locator('.mobile-nav.android-tabs')).toBeVisible();
 });
