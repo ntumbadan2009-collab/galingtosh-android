@@ -3,7 +3,7 @@ import {Activity,ArrowRight,Check,CheckCircle2,ChevronDown,ChevronRight,CirclePl
 import type {LucideIcon} from 'lucide-react';
 import {CinematicStage,MotionEmblem} from './cinematicMotion';
 // Import the same pure, security-filtered activity parser used by Android.
-import {db,listProjects,listRenders,listAssets,listConversations,listMessages,listMissionTasks,latestMission,latestFilm,createProject,sendChat,missionCommand,requestRender,signedOutput,signedAsset,uploadAsset,stageName,taskDetail,taskStatus,statusLabel,planTitle,type Project,type Message,type Asset,type Render,type Mission,type Task,type Film as FilmData,type Tab} from './api';
+import {db,listProjects,listRenders,listAssets,listConversations,listMessages,listMissionTasks,latestMission,latestFilm,createProject,missionCommand,requestRender,signedOutput,signedAsset,uploadAsset,stageName,taskDetail,taskStatus,statusLabel,planTitle,type Project,type Message,type Asset,type Render,type Mission,type Task,type Film as FilmData,type Tab} from './api';
 type Attachment={id:string;name:string};
 type Dialog='create'|'plan'|'scenes'|'settings'|null;
 type SessionUser={id:string;email?:string};
@@ -169,6 +169,31 @@ function StartupScreen({waiting,leaving}:{waiting:boolean;leaving:boolean}){
   </div>
  </div>;
 }
+type ProposalStage='search'|'story';
+type AgentReply={reply:string;project_id?:string;conversation_id?:string};
+async function waitForStudioReply(body:Record<string,unknown>,onStage:(stage:ProposalStage)=>void,stillHere:()=>boolean):Promise<AgentReply>{
+ const until=Date.now()+960000;
+ let retries=0;
+ while(stillHere()&&Date.now()<until){
+  const {data,error}=await db.functions.invoke('chat-agent',{body});
+  if(!stillHere())break;
+  if(error){
+   const status=Number((error as {context?:Response}).context?.status||0);
+   if(body.action!=='continue_visual_proposal'||++retries>3||status>0&&status<500)
+    throw Error('La réponse n’a pas pu être confirmée. Ton travail déjà enregistré est conservé.');
+   await new Promise(r=>setTimeout(r,4000));continue;
+  }
+  retries=0;
+  if(typeof data?.reply==='string')return data as AgentReply;
+  const pending=data?.proposal_pending;
+  if(!pending||typeof pending.message_id!=='string')throw Error('La réponse n’a pas pu être confirmée.');
+  onStage(pending.stage==='story'?'story':'search');
+  body={action:'continue_visual_proposal',message_id:pending.message_id};
+  await new Promise(r=>setTimeout(r,Math.min(15000,Math.max(600,Number(pending.wait_ms)||3000))));
+ }
+ throw Error('La proposition reste enregistrée. Rouvre le projet pour reprendre.');
+}
+
 export function App(){
  const[user,setUser]=useState<SessionUser|null>(null),[authReady,setAuthReady]=useState(false);
  // Authenticate concurrently; never replay the intro on tab or project changes.
@@ -237,6 +262,8 @@ export function App(){
  },[]);
 
  const latestRef=useRef({projectId:null as string|null,conversationId:null as string|null}),activeCall=useRef(false);
+ const [proposalStage,setProposalStage]=useState<ProposalStage|null>(null);
+ const attemptedRecovery=useRef(new Set<string>());
  const activeProject=projects.find(p=>p.id===projectId)||null;
  const activeRender=jobs.find(j=>j.project_id===projectId&&['queued','running'].includes(j.status));
  const latestRender=jobs.find(j=>j.project_id===projectId);
@@ -292,6 +319,26 @@ export function App(){
  useEffect(()=>{if(!user){setProjects([]);setJobs([]);setAssets([]);setProjectId(null);setMessages([]);return;}void refreshGlobal();},[user?.id,refreshGlobal]);
  useEffect(()=>{if(!user)return;let inFlight=false;const poll=async()=>{if(inFlight||document.visibilityState!=='visible'||activeCall.current)return;inFlight=true;try{const j=await listRenders();setJobs(j);if(latestRef.current.projectId){const m=await latestMission(latestRef.current.projectId);if(m){setMission(m);setTasks(await listMissionTasks(m.id));}else{setMission(null);setTasks([]);}}}catch{/* preserve last confirmed state */}finally{inFlight=false;}};const timer=window.setInterval(()=>void poll(),5000);return()=>window.clearInterval(timer);},[user?.id]);
  const scrollLatest=()=>window.requestAnimationFrame(()=>chatEnd.current?.scrollIntoView({behavior:'smooth',block:'end'}));
+ useEffect(()=>{
+  if(!user||!conversationId||busy||activeCall.current||tab!=='studio')return;
+  const last=messages.at(-1),state=last?.metadata?.proposal_wait_v1 as {done?:boolean;stage?:ProposalStage}|undefined;
+  if(last?.role!=='user'||!state||state.done||attemptedRecovery.current.has(last.id))return;
+  attemptedRecovery.current.add(last.id);
+  const cid=conversationId;
+  const current=()=>latestRef.current.conversationId===cid;
+  activeCall.current=true;setBusy(true);setError('');setProposalStage(state.stage==='story'?'story':'search');scrollLatest();
+  void waitForStudioReply({action:'continue_visual_proposal',message_id:last.id},setProposalStage,current).then(async result=>{
+   if(!current())return;
+   if(result.project_id&&result.project_id!==latestRef.current.projectId){await refreshGlobal();await openProject(result.project_id);}
+   else{
+    const saved=await listMessages(cid);
+    if(!current())return;
+    setMessages([...saved].reverse().filter(m=>m.content?.trim()));
+    if(latestRef.current.projectId)await refreshProject(latestRef.current.projectId);
+   }
+   scrollLatest();
+  }).catch(e=>{if(current())alertError(e)}).finally(()=>{activeCall.current=false;setBusy(false);setProposalStage(null)});
+ },[user?.id,conversationId,messages,busy,tab]);
  async function sendMessage(e:FormEvent){
   e.preventDefault();const message=composer.trim();if((!message&&!attachments.length)||busy||actionBusy||!user)return;
   setBusy(true);activeCall.current=true;setError('');
@@ -302,7 +349,8 @@ export function App(){
   let cid=conversationId;
   try{
    if(!cid){const {data,error}=await db.from('conversations').insert({user_id:user.id,project_id:thisProject,title:(message||'Médias joints').slice(0,60)}).select('id').single();if(error)throw error;cid=data.id;setConversationId(cid);latestRef.current.conversationId=cid;}
-   const result=await sendChat(message||'Analyse les médias joints et propose un montage.',thisProject,cid,attachments.map(a=>a.id));
+   const result=await waitForStudioReply({message:message||'Analyse les médias joints et propose un montage.',project_id:thisProject||undefined,
+    conversation_id:cid,attachments:attachments.map(a=>a.id),wait_for_proposal:true},setProposalStage,()=>latestRef.current.conversationId===cid);
    if(latestRef.current.projectId!==thisProject)return;
    setAttachments([]);setMessages(v=>[...v,{id:'reply-'+Date.now(),role:'assistant',content:result.reply,created_at:new Date().toISOString()}]);scrollLatest();
    if(result.project_id&&result.project_id!==thisProject){await refreshGlobal();void openProject(result.project_id);}
@@ -340,7 +388,7 @@ export function App(){
        }else if(thisProject){await refreshProject(thisProject);}
        scrollLatest();
       }else if(recentUserIndex>=0){
-       setError('Votre demande est enregistrée, mais sa réponse n’est pas encore confirmée. Rouvrez cette conversation pour vérifier son avancement avant de renvoyer.');
+       if(!saved[recentUserIndex]?.metadata?.proposal_wait_v1)setError('Votre demande est enregistrée. Rouvrez cette conversation pour voir la réponse.');
        recovered=true;
       }
      }else{recovered=true;}
@@ -352,7 +400,7 @@ export function App(){
     setComposer(current=>current.trim()?current:message);
    }
   }
-  finally{setBusy(false);activeCall.current=false;}
+  finally{setBusy(false);activeCall.current=false;setProposalStage(null);}
  }
  async function runMission(command:'approve'|'pause'|'resume'|'cancel'){
   if(!mission||actionBusy)return;setActionBusy(true);try{const result=await missionCommand(mission.id,command);if(result.reply){setMessages(v=>[...v,{id:'system-'+Date.now(),role:'assistant',content:result.reply!,created_at:new Date().toISOString()}]);}await refreshProject(mission.project_id);}catch(e){alertError(e)}finally{setActionBusy(false)}
@@ -421,7 +469,7 @@ export function App(){
         </div>
        </article>
       </div>)}
-      {busy&&<div className="assistant-thinking"><MotionEmblem mode="thinking"/> Galingtosh prépare une réponse…</div>}
+      {busy&&<div className="assistant-thinking"><MotionEmblem mode="thinking"/> {proposalStage==='story'?'Les premiers visuels sont vérifiés. Galingtosh construit l’histoire…':proposalStage==='search'?'Galingtosh recherche les visuels…':'Galingtosh prépare une réponse…'}</div>}
       <div ref={chatEnd}/>
      </div>
      <div className="compose-wrap">{attachments.length>0&&<div className="attached">{attachments.map(a=><span key={a.id}><Paperclip size={13}/>{a.name}<button title="Retirer" aria-label={'Retirer '+a.name} onClick={()=>setAttachments(v=>v.filter(x=>x.id!==a.id))}><X size={13}/></button></span>)}</div>}<form className="composer" onSubmit={e=>void sendMessage(e)}><button type="button" className="attach" title="Joindre un média" disabled={!projectId||actionBusy} onClick={()=>uploadInput.current?.click()}><Paperclip size={20}/></button><textarea id="composer" aria-label="Votre message" placeholder={mission?.status==='draft'?'OK pour valider, ou modifier le plan…':'Écrivez votre message…'} value={composer} rows={1} onChange={e=>setComposer(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!busy&&composer.trim())void sendMessage(e as unknown as FormEvent);}}}/><button type="submit" className="send-btn" aria-label="Envoyer" disabled={busy||actionBusy||(!composer.trim()&&!attachments.length)}>{busy?<LoaderCircle className="spin" size={20}/>:<Send size={20}/>}</button></form></div>
