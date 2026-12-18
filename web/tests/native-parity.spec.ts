@@ -120,3 +120,49 @@ test('Composer and navigation recover after the keyboard closes',async({page})=>
  await expect(page.locator('.shell')).not.toHaveClass(/keyboard-open/);
  await expect(page.locator('.mobile-nav.android-tabs')).toBeVisible();
 });
+
+test('Creative proposal words follow only reported stages and disappear when the reply is ready',async({page})=>{
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const conversationId='00000000-0000-4000-8000-000000000012';
+ const messageId='00000000-0000-4000-8000-000000000013';
+ const now=new Date().toISOString();
+ const prompt='Pourquoi le ciel change-t-il de couleur ?';
+ const reply='Scène 1 : de midi au coucher du soleil.';
+ const stages=['search','provider_internal_detail','verification','story','assembly'];
+ const requests:Array<Record<string,unknown>>=[];
+ const releases:Array<()=>void>=[];
+ const gates=Array.from({length:stages.length+1},()=>new Promise<void>(resolve=>releases.push(resolve)));
+ await page.route(api+'/rest/v1/conversations**',async route=>{
+  await route.fulfill({json:{id:conversationId,project_id:null}});
+ });
+ await page.route(api+'/rest/v1/messages**',async route=>{
+  await route.fulfill({json:[
+   {id:'reply',role:'assistant',content:reply,created_at:now},
+   {id:messageId,role:'user',content:prompt,created_at:now},
+  ]});
+ });
+ await page.route(api+'/functions/v1/chat-agent',async route=>{
+  const call=requests.length;requests.push(route.request().postDataJSON());
+  await gates[call];
+  await route.fulfill({json:call<stages.length
+   ? {proposal_pending:{message_id:messageId,wait_ms:600,stage:stages[call]}}
+   : {reply}});
+ });
+ const composer=page.getByRole('textbox',{name:'Votre message'});
+ await composer.fill(prompt);
+ await page.getByRole('button',{name:'Envoyer',exact:true}).click();
+ const label=page.locator('.assistant-thinking[role=status]');
+ await expect(label).toHaveText('Préparation…');
+ await expect(page.locator('.assistant-thinking-orb')).toHaveCSS('animation-name','none');
+ const expected=['Exploration…','Préparation…','Sélection…','Composition…','Assemblage…'];
+ for(const [i,value] of expected.entries()){
+  releases[i]();
+  await expect(label).toHaveText(value);
+  await expect(page.getByRole('button',{name:'Envoyer',exact:true})).toBeDisabled();
+ }
+ releases[stages.length]();
+ await expect(page.getByText(reply,{exact:true})).toBeVisible();
+ await expect(label).toHaveCount(0);
+ expect(requests[0]).toMatchObject({message:prompt,conversation_id:conversationId,wait_for_proposal:true});
+ expect(requests.slice(1)).toEqual(stages.map(()=>({action:'continue_visual_proposal',message_id:messageId})));
+});

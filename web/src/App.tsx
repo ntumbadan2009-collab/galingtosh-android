@@ -169,7 +169,29 @@ function StartupScreen({waiting,leaving}:{waiting:boolean;leaving:boolean}){
   </div>
  </div>;
 }
-type ProposalStage='search'|'story';
+const proposalLabels={
+ preparation:'Préparation',
+ analysis:'Analyse',
+ search:'Exploration',
+ review:'Sélection',
+ story:'Composition',
+ assembly:'Assemblage',
+ refinement:'Affinage',
+} as const;
+type ProposalStage=keyof typeof proposalLabels;
+function proposalStageFrom(value:unknown):ProposalStage{
+ if(value==='verification')return 'review';
+ return typeof value==='string'&&Object.prototype.hasOwnProperty.call(proposalLabels,value)?value as ProposalStage:'preparation';
+}
+function ProposalProgress({stage}:{stage:ProposalStage}){
+ // Phase changes come only from the live request. The animation never advances the phase.
+ return <div className="assistant-thinking" role="status" aria-live="polite" aria-atomic="true">
+  <span className="assistant-thinking-orb" aria-hidden="true"/>
+  <span className="assistant-thinking-label" key={stage}>
+   {proposalLabels[stage]}<span aria-hidden="true">…</span>
+  </span>
+ </div>;
+}
 type AgentReply={reply:string;project_id?:string;conversation_id?:string};
 async function waitForStudioReply(body:Record<string,unknown>,onStage:(stage:ProposalStage)=>void,stillHere:()=>boolean):Promise<AgentReply>{
  const until=Date.now()+960000;
@@ -187,7 +209,7 @@ async function waitForStudioReply(body:Record<string,unknown>,onStage:(stage:Pro
   if(typeof data?.reply==='string')return data as AgentReply;
   const pending=data?.proposal_pending;
   if(!pending||typeof pending.message_id!=='string')throw Error('La réponse n’a pas pu être confirmée.');
-  onStage(pending.stage==='story'?'story':'search');
+  onStage(proposalStageFrom(pending.stage));
   body={action:'continue_visual_proposal',message_id:pending.message_id};
   await new Promise(r=>setTimeout(r,Math.min(15000,Math.max(600,Number(pending.wait_ms)||3000))));
  }
@@ -263,6 +285,7 @@ export function App(){
 
  const latestRef=useRef({projectId:null as string|null,conversationId:null as string|null}),activeCall=useRef(false);
  const [proposalStage,setProposalStage]=useState<ProposalStage|null>(null);
+ const [proposalScope,setProposalScope]=useState<{projectId:string|null;conversationId:string|null}|null>(null);
  const attemptedRecovery=useRef(new Set<string>());
  const activeProject=projects.find(p=>p.id===projectId)||null;
  const activeRender=jobs.find(j=>j.project_id===projectId&&['queued','running'].includes(j.status));
@@ -326,9 +349,10 @@ export function App(){
   attemptedRecovery.current.add(last.id);
   const cid=conversationId;
   const current=()=>latestRef.current.conversationId===cid;
-  activeCall.current=true;setBusy(true);setError('');setProposalStage(state.stage==='story'?'story':'search');scrollLatest();
+  activeCall.current=true;setBusy(true);setError('');setProposalScope({projectId:latestRef.current.projectId,conversationId:cid});setProposalStage(proposalStageFrom(state.stage));scrollLatest();
   void waitForStudioReply({action:'continue_visual_proposal',message_id:last.id},setProposalStage,current).then(async result=>{
    if(!current())return;
+   setProposalStage(null);
    if(result.project_id&&result.project_id!==latestRef.current.projectId){await refreshGlobal();await openProject(result.project_id);}
    else{
     const saved=await listMessages(cid);
@@ -337,21 +361,23 @@ export function App(){
     if(latestRef.current.projectId)await refreshProject(latestRef.current.projectId);
    }
    scrollLatest();
-  }).catch(e=>{if(current())alertError(e)}).finally(()=>{activeCall.current=false;setBusy(false);setProposalStage(null)});
+  }).catch(e=>{if(current())alertError(e)}).finally(()=>{activeCall.current=false;setBusy(false);setProposalStage(null);setProposalScope(null)});
  },[user?.id,conversationId,messages,busy,tab]);
  async function sendMessage(e:FormEvent){
   e.preventDefault();const message=composer.trim();if((!message&&!attachments.length)||busy||actionBusy||!user)return;
   setBusy(true);activeCall.current=true;setError('');
   const requestStartedAt=Date.now();
   const thisProject=projectId;
+  setProposalScope({projectId:thisProject,conversationId});setProposalStage('preparation');
   const optimistic:Message={id:'local-'+Date.now(),role:'user',content:message||'Médias joints',created_at:new Date().toISOString()};
   setMessages(v=>[...v,optimistic]);setComposer('');scrollLatest();
   let cid=conversationId;
   try{
-   if(!cid){const {data,error}=await db.from('conversations').insert({user_id:user.id,project_id:thisProject,title:(message||'Médias joints').slice(0,60)}).select('id').single();if(error)throw error;cid=data.id;setConversationId(cid);latestRef.current.conversationId=cid;}
+   if(!cid){const {data,error}=await db.from('conversations').insert({user_id:user.id,project_id:thisProject,title:(message||'Médias joints').slice(0,60)}).select('id').single();if(error)throw error;cid=data.id;setConversationId(cid);latestRef.current.conversationId=cid;setProposalScope({projectId:thisProject,conversationId:cid});}
    const result=await waitForStudioReply({message:message||'Analyse les médias joints et propose un montage.',project_id:thisProject||undefined,
     conversation_id:cid,attachments:attachments.map(a=>a.id),wait_for_proposal:true},setProposalStage,()=>latestRef.current.conversationId===cid);
    if(latestRef.current.projectId!==thisProject)return;
+   setProposalStage(null);
    setAttachments([]);setMessages(v=>[...v,{id:'reply-'+Date.now(),role:'assistant',content:result.reply,created_at:new Date().toISOString()}]);scrollLatest();
    if(result.project_id&&result.project_id!==thisProject){await refreshGlobal();void openProject(result.project_id);}
    else {
@@ -400,7 +426,7 @@ export function App(){
     setComposer(current=>current.trim()?current:message);
    }
   }
-  finally{setBusy(false);activeCall.current=false;setProposalStage(null);}
+  finally{setBusy(false);activeCall.current=false;setProposalStage(null);setProposalScope(null);}
  }
  async function runMission(command:'approve'|'pause'|'resume'|'cancel'){
   if(!mission||actionBusy)return;setActionBusy(true);try{const result=await missionCommand(mission.id,command);if(result.reply){setMessages(v=>[...v,{id:'system-'+Date.now(),role:'assistant',content:result.reply!,created_at:new Date().toISOString()}]);}await refreshProject(mission.project_id);}catch(e){alertError(e)}finally{setActionBusy(false)}
@@ -469,7 +495,7 @@ export function App(){
         </div>
        </article>
       </div>)}
-      {busy&&<div className="assistant-thinking"><MotionEmblem mode="thinking"/> {proposalStage==='story'?'Les premiers visuels sont vérifiés. Galingtosh construit l’histoire…':proposalStage==='search'?'Galingtosh recherche les visuels…':'Galingtosh prépare une réponse…'}</div>}
+      {proposalStage&&proposalScope?.projectId===projectId&&proposalScope.conversationId===conversationId&&<ProposalProgress stage={proposalStage}/>}
       <div ref={chatEnd}/>
      </div>
      <div className="compose-wrap">{attachments.length>0&&<div className="attached">{attachments.map(a=><span key={a.id}><Paperclip size={13}/>{a.name}<button title="Retirer" aria-label={'Retirer '+a.name} onClick={()=>setAttachments(v=>v.filter(x=>x.id!==a.id))}><X size={13}/></button></span>)}</div>}<form className="composer" onSubmit={e=>void sendMessage(e)}><button type="button" className="attach" title="Joindre un média" disabled={!projectId||actionBusy} onClick={()=>uploadInput.current?.click()}><Paperclip size={20}/></button><textarea id="composer" aria-label="Votre message" placeholder={mission?.status==='draft'?'OK pour valider, ou modifier le plan…':'Écrivez votre message…'} value={composer} rows={1} onChange={e=>setComposer(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!busy&&composer.trim())void sendMessage(e as unknown as FormEvent);}}}/><button type="submit" className="send-btn" aria-label="Envoyer" disabled={busy||actionBusy||(!composer.trim()&&!attachments.length)}>{busy?<LoaderCircle className="spin" size={20}/>:<Send size={20}/>}</button></form></div>
